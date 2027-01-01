@@ -1,5 +1,5 @@
 import { roleFromString } from '../types';
-import { num, str } from '../utils';
+import { appendLog, num, str } from '../utils';
 import { LibraryError } from './libraryRepository';
 
 /**
@@ -58,6 +58,17 @@ const parseBorrowing = (j) => ({
   paymentReference: str(j.paymentReference ?? ''),
 });
 
+const parseChatMessage = (j) => ({
+  messageId: num(j.messageId),
+  senderId: num(j.senderId),
+  receiverId: num(j.receiverId),
+  senderName: str(j.senderName),
+  receiverName: str(j.receiverName),
+  body: str(j.body ?? j.message),
+  read: Boolean(j.read),
+  createdAt: str(j.createdAt),
+});
+
 export class ApiLibraryRepository {
   constructor(baseUrl) {
     this.baseUrl = baseUrl;
@@ -78,6 +89,9 @@ export class ApiLibraryRepository {
 
   async request(path, init) {
     let response;
+    const method = init?.method || 'GET';
+    const startedAt = Date.now();
+    const reqBytes = init?.body ? new Blob([init.body]).size : 0;
     const auth = this.token ? { Authorization: `Bearer ${this.token}` } : {};
     try {
       response = await fetch(this.url(path), {
@@ -85,13 +99,39 @@ export class ApiLibraryRepository {
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...auth, ...(init?.headers ?? {}) },
         signal: AbortSignal.timeout(10_000),
       });
-    } catch {
+    } catch (err) {
+      appendLog('network-error', `${method} ${path} -> FAILED (${Date.now() - startedAt}ms): ${err?.name || 'network error'}`, {
+        ms: Date.now() - startedAt,
+        reqBytes,
+      });
       throw new LibraryError(
         `Cannot reach the backend at ${this.baseUrl}. Start the database + API first: in WSL run "cd /mnt/m/Project/LibraryManagement && docker compose up --build" (or run api.ApiServer locally). Then refresh this page.`,
       );
     }
-    const body = await response.json().catch(() => null);
+    const durationMs = Date.now() - startedAt;
+    // Capture the response text (for the report log) before parsing it.
+    const responseText = await response.clone().text().catch(() => '');
+    let body = null;
+    try { body = responseText ? JSON.parse(responseText) : null; } catch { body = null; }
+    const netMeta = { status: response.status, ms: durationMs };
+    if (reqBytes > 0) netMeta.reqBytes = reqBytes;
+    if (responseText) netMeta.resBytes = responseText.length;
+    if (responseText) {
+      // Response snippet for the log — truncated, whitespace-collapsed, and
+      // with tokens redacted so credentials never land in a report.
+      let snippet = responseText.replace(/\s+/g, ' ').trim();
+      snippet = snippet.replace(/"token"\s*:\s*"[^"]*"/g, '"token":"***"');
+      if (path.includes('/api/auth/login') || path.includes('/api/auth/register')) {
+        snippet = '(auth response hidden)';
+      } else if (snippet.length > 300) {
+        snippet = `${snippet.slice(0, 300)}...`;
+      }
+      if (snippet) netMeta.res = snippet;
+    }
+    appendLog('network', `${method} ${path} -> ${response.status} (${durationMs}ms)`, netMeta);
     if (!response.ok) {
+      const serverMessage = body && !Array.isArray(body) && typeof body.message === 'string' ? body.message : '';
+      appendLog('http-error', `${method} ${path} -> ${response.status}${serverMessage ? `: ${serverMessage}` : ''}`, { status: response.status });
       const message =
         body && !Array.isArray(body) && typeof body.message === 'string'
           ? body.message
@@ -302,6 +342,53 @@ export class ApiLibraryRepository {
   }
   async rejectLibrarianRequest(userId) {
     return this.messageOf(await this.request(`/api/admin/librarian-requests/${userId}/reject`, { method: 'POST', body: '{}' }), 'Rejected.');
+  }
+
+  // ---- Chat ---------------------------------------------------------------------
+  async getChatContacts() {
+    return this.asList(await this.request('/api/chat/contacts'), parseUser);
+  }
+
+  async getChatConversations() {
+    return this.asList(await this.request('/api/chat/conversations'), (j) => ({
+      peerId: num(j.peerId),
+      unread: num(j.unread),
+      lastAt: str(j.lastAt),
+      lastMessage: j.lastMessage ? parseChatMessage(j.lastMessage) : null,
+    }));
+  }
+
+  async getChatMessages(peerId) {
+    return this.asList(await this.request(`/api/chat/messages?peerId=${peerId}`), parseChatMessage);
+  }
+
+  async sendChatMessage(receiverId, body) {
+    const response = await this.request('/api/chat/messages', {
+      method: 'POST',
+      body: JSON.stringify({ receiverId, body }),
+    });
+    return response ? parseChatMessage(response) : null;
+  }
+
+  // ---- Issue reports -----------------------------------------------------------
+  async submitIssueReport({ userName, description, log }) {
+    const body = await this.request('/api/issues', {
+      method: 'POST',
+      body: JSON.stringify({ userName, description, log }),
+    });
+    return this.messageOf(body, 'Issue report submitted. Thank you.');
+  }
+
+  async getIssueReports() {
+    return this.asList(await this.request('/api/issues'), (j) => ({
+      reportId: num(j.reportId),
+      userId: num(j.userId),
+      userName: str(j.userName),
+      role: str(j.role),
+      description: str(j.description),
+      log: str(j.log),
+      createdAt: str(j.createdAt),
+    }));
   }
 
   async resetDemoData() {

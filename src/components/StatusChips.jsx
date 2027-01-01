@@ -1,7 +1,7 @@
 import { AlertTriangle, BookOpen, CheckCircle2, Clock, IndianRupee, User, UserCog, XCircle } from 'lucide-react';
 
 import { bookCanBorrow } from '../types';
-import { daysLeft, dueText, hasUnpaidFees, isOverdue } from '../utils';
+import { daysLeft, dueText, formatMoney, hasUnpaidFees, isOverdue } from '../utils';
 
 const chip = (tone, label, Icon) => (
   <span className={`chip chip--${tone}`}>
@@ -23,7 +23,7 @@ export function BorrowingChip({ loan }) {
       : chip('blue', dueText(daysLeft(loan.dueDate, now)), Clock);
   }
   if (hasUnpaidFees(loan, now)) {
-    return chip('amber', `Returned · fee ₹${loan.feesAmount} unpaid`, IndianRupee);
+    return chip('amber', `Returned · ${formatMoney(loan.feesAmount)} unpaid`, IndianRupee);
   }
   return chip('green', 'Returned', CheckCircle2);
 }

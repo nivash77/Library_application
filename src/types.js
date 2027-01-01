@@ -20,6 +20,13 @@
  *   - dueDate          = Java `returnDate` on an active loan (the deadline)
  *   - actualReturnDate = when the book really came back (null while borrowed)
  *   Dates are ISO strings.
+ *
+ * ChatMessage (Mongo `chat_messages`):
+ *   { messageId, senderId, receiverId, senderName, receiverName, body,
+ *     read, createdAt }
+ *   Rules: staff (Librarian/Admin) may chat with anyone; members may chat
+ *   only with staff. The UI groups contacts into "Librarians & Admins"
+ *   and "Members" for staff, and shows only the library team to members.
  */
 
 /** A book can be borrowed only while copies remain (Java: isAvailable(count)). */

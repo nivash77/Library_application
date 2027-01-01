@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { createRepository, LibraryError, SESSION_ROLE_KEY, SESSION_USER_ID_KEY } from '../repositories';
-import { liveFee } from '../utils';
+import { appendLog, clearSessionLogs, getSessionLogsText, installGlobalLogHandlers, liveFee, logSessionContext } from '../utils';
 
 const AppContext = createContext(null);
 
@@ -23,6 +23,8 @@ export function AppProvider({ children }) {
   const [notifications, setNotifications] = useState([]);
   const [reservations, setReservations] = useState([]);
   const [borrowRequests, setBorrowRequests] = useState([]);
+  const [chatContacts, setChatContacts] = useState([]);
+  const [chatConversations, setChatConversations] = useState([]);
   const [stats, setStats] = useState({ books: 0, users: 0 });
   const [loading, setLoading] = useState(false);
   const [initialized, setInitialized] = useState(false);
@@ -71,6 +73,8 @@ export function AppProvider({ children }) {
         try { setNotifications(await repository.getNotifications?.() ?? []); } catch { /* ignore */ }
         try { setReservations(await repository.getReservations?.() ?? []); } catch { /* ignore */ }
         try { setBorrowRequests(await repository.getBorrowRequests?.() ?? []); } catch { /* ignore */ }
+        try { setChatContacts(await repository.getChatContacts?.() ?? []); } catch { /* ignore */ }
+        try { setChatConversations(await repository.getChatConversations?.() ?? []); } catch { /* ignore */ }
       } catch {
         // ignore protected fetch errors (e.g. not logged in yet)
       }
@@ -80,10 +84,34 @@ export function AppProvider({ children }) {
       setNotifications([]);
       setReservations([]);
       setBorrowRequests([]);
+      setChatContacts([]);
+      setChatConversations([]);
     }
   }, [repository, currentUser]);
 
+  /** Lightweight chat refresh (contacts + conversation summaries/unread). Errors keep last state. */
+  const refreshChat = useCallback(async () => {
+    try {
+      const [contacts, conversations] = await Promise.all([
+        repository.getChatContacts ? repository.getChatContacts() : Promise.resolve([]),
+        repository.getChatConversations ? repository.getChatConversations() : Promise.resolve([]),
+      ]);
+      setChatContacts(contacts || []);
+      setChatConversations(conversations || []);
+    } catch { /* keep last known chat state */ }
+  }, [repository]);
+
+  // Poll chat summaries while logged in so unread badges stay current.
   useEffect(() => {
+    if (!currentUser) return undefined;
+    refreshChat();
+    const t = setInterval(refreshChat, 5000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.userId, refreshChat]);
+
+  useEffect(() => {
+    installGlobalLogHandlers();
     let cancelled = false;
     (async () => {
       try {
@@ -95,10 +123,13 @@ export function AppProvider({ children }) {
             if (!cancelled && me) {
               setCurrentUser(me);
               if (me.role) localStorage.setItem(SESSION_ROLE_KEY, me.role);
+              appendLog('session', `Session restored for ${me.userName} (${me.role}) #${me.userId}`);
+              logSessionContext(me);
             }
           } catch (e) {
             // Only clear session on explicit auth failure, not on network errors.
             if (e && (e.status === 401 || e.status === 403)) {
+              appendLog('auth', `Session invalid (${e.status}) — signed out`);
               localStorage.removeItem('library_token');
               localStorage.removeItem(SESSION_USER_ID_KEY);
               localStorage.removeItem(SESSION_ROLE_KEY);
@@ -147,6 +178,9 @@ export function AppProvider({ children }) {
       setCurrentUser(user);
       localStorage.setItem(SESSION_USER_ID_KEY, String(user.userId));
       if (user.role) localStorage.setItem(SESSION_ROLE_KEY, user.role);
+      clearSessionLogs(user.userId);
+      appendLog('auth', `Logged in as ${user.userName} (${user.role}) #${user.userId}`);
+      logSessionContext(user);
       await refresh(user);
       return true;
     },
@@ -168,6 +202,9 @@ export function AppProvider({ children }) {
       setCurrentUser(user);
       localStorage.setItem(SESSION_USER_ID_KEY, String(id));
       if (user.role) localStorage.setItem(SESSION_ROLE_KEY, user.role);
+      clearSessionLogs(user.userId);
+      appendLog('auth', `Registered/logged in as ${user.userName} (${user.role}) #${user.userId}`);
+      logSessionContext(user);
       await refresh(user);
       return serverMessage || `Registered successfully. Welcome, ${input.userName}!`;
     },
@@ -175,12 +212,16 @@ export function AppProvider({ children }) {
   );
 
   const logout = useCallback(() => {
+    appendLog('auth', 'Logged out');
+    clearSessionLogs();
     setCurrentUser(null);
     setUsers([]);
     setBorrowings([]);
     setNotifications([]);
     setReservations([]);
     setBorrowRequests([]);
+    setChatContacts([]);
+    setChatConversations([]);
     localStorage.removeItem(SESSION_USER_ID_KEY);
     localStorage.removeItem(SESSION_ROLE_KEY);
     if (repository.setToken) repository.setToken(null);
@@ -190,6 +231,7 @@ export function AppProvider({ children }) {
     async (oldPassword, newPassword) => {
       if (!currentUser) return 'You are not logged in.';
       const message = await run(() => repository.changePassword(currentUser.email, oldPassword, newPassword));
+      appendLog('action', `Change password for ${currentUser.email} -> ${message ?? 'failed'}`);
       await refresh();
       return message ?? 'Could not change password.';
     },
@@ -199,6 +241,7 @@ export function AppProvider({ children }) {
   const updateProfileImage = useCallback(
     async (dataUrl) => {
       const message = await run(() => repository.updateProfileImage(dataUrl));
+      appendLog('action', `Update profile photo (${Math.round((dataUrl?.length || 0) / 1024)} KB) -> ${message ?? 'failed'}`);
       // refresh own profile
       try { const me = await repository.getMe?.(); if (me) setCurrentUser(me); } catch {}
       await refresh();
@@ -211,6 +254,7 @@ export function AppProvider({ children }) {
     async (bookId) => {
       if (!currentUser) return 'You are not logged in.';
       const message = await run(() => repository.borrowBook(bookId, currentUser.userId));
+      appendLog('action', `Borrow book #${bookId} -> ${message ?? 'failed'}`);
       await refresh();
       return message ?? 'Borrow failed.';
     },
@@ -221,6 +265,7 @@ export function AppProvider({ children }) {
     async (bookId) => {
       if (!currentUser) return 'You are not logged in.';
       const message = await run(() => repository.returnBook(bookId, currentUser.userId));
+      appendLog('action', `Return book #${bookId} -> ${message ?? 'failed'}`);
       await refresh();
       return message ?? 'Return failed.';
     },
@@ -230,6 +275,7 @@ export function AppProvider({ children }) {
   const payFees = useCallback(
     async (userId, bookId, amount) => {
       const message = await run(() => repository.payFees(userId, bookId, amount));
+      appendLog('action', `Pay fees user #${userId} book #${bookId} amount=${amount} -> ${message ?? 'failed'}`);
       await refresh();
       return message ?? 'Payment failed.';
     },
@@ -239,6 +285,7 @@ export function AppProvider({ children }) {
   const addBook = useCallback(
     async (book) => {
       const message = await run(() => repository.addBook(book));
+      appendLog('action', `Add book "${book?.bookName || ''}" -> ${message ?? 'failed'}`);
       await refresh();
       return message ?? 'Could not add the book.';
     },
@@ -248,6 +295,7 @@ export function AppProvider({ children }) {
   const updateBook = useCallback(
     async (book) => {
       const message = await run(() => repository.updateBook(book));
+      appendLog('action', `Update book #${book?.bookId} "${book?.bookName || ''}" -> ${message ?? 'failed'}`);
       await refresh();
       return message ?? 'Could not update the book.';
     },
@@ -257,52 +305,92 @@ export function AppProvider({ children }) {
   const removeBook = useCallback(
     async (bookId) => {
       const message = await run(() => repository.removeBookById(bookId));
+      appendLog('action', `Remove book #${bookId} -> ${message ?? 'failed'}`);
       await refresh();
       return message ?? 'Could not remove the book.';
     },
     [repository, refresh, run],
   );
 
+  const fetchChatMessages = useCallback(async (peerId) => {
+    try {
+      return (await repository.getChatMessages(peerId)) ?? [];
+    } catch {
+      return [];
+    }
+  }, [repository]);
+
+  const sendChatMessage = useCallback(async (receiverId, text) => {
+    appendLog('chat', `Sent chat message to user #${receiverId} (${String(text || '').length} chars)`);
+    const sent = await repository.sendChatMessage(receiverId, text);
+    await refreshChat();
+    return sent;
+  }, [repository, refreshChat]);
+
   const shelfNoByBookName = useCallback(
-    async (name) => (await run(() => repository.shelfNoByBookName(name))) ?? -1,
+    async (name) => {
+      const shelf = (await run(() => repository.shelfNoByBookName(name))) ?? -1;
+      appendLog('action', `Shelf lookup "${name}" -> shelf ${shelf}`);
+      return shelf;
+    },
     [repository, run],
   );
 
   const reserveBook = useCallback(async (bookId) => {
     const message = await run(() => repository.reserveBook(bookId));
+    appendLog('action', `Reserve book #${bookId} -> ${message ?? 'failed'}`);
     await refresh();
     return message ?? 'Could not reserve book.';
   }, [repository, refresh, run]);
 
   const cancelReservation = useCallback(async (id) => {
     const message = await run(() => repository.cancelReservation(id));
+    appendLog('action', `Cancel reservation #${id} -> ${message ?? 'failed'}`);
     await refresh();
     return message ?? 'Could not cancel reservation.';
   }, [repository, refresh, run]);
 
   const markNotificationRead = useCallback(async (id) => {
     const message = await run(() => repository.markNotificationRead(id));
+    appendLog('action', `Mark notification #${id} read -> ${message ?? 'failed'}`);
     await refresh();
     return message ?? 'Could not update notification.';
   }, [repository, refresh, run]);
 
   const approveBorrowRequest = useCallback(async (id) => {
     const message = await run(() => repository.approveBorrowRequest(id));
+    appendLog('action', `Approve borrow request #${id} -> ${message ?? 'failed'}`);
     await refresh();
     return message ?? 'Could not approve request.';
   }, [repository, refresh, run]);
 
   const rejectBorrowRequest = useCallback(async (id) => {
     const message = await run(() => repository.rejectBorrowRequest(id));
+    appendLog('action', `Reject borrow request #${id} -> ${message ?? 'failed'}`);
     await refresh();
     return message ?? 'Could not reject request.';
   }, [repository, refresh, run]);
 
   const cancelBorrowRequest = useCallback(async (id) => {
     const message = await run(() => repository.cancelBorrowRequest(id));
+    appendLog('action', `Cancel borrow request #${id} -> ${message ?? 'failed'}`);
     await refresh();
     return message ?? 'Could not cancel request.';
   }, [repository, refresh, run]);
+
+  const submitIssueReport = useCallback(async ({ userName, description }) => {
+    appendLog('report', 'Issue report submitted');
+    const message = await run(() => repository.submitIssueReport({
+      userName,
+      description,
+      log: getSessionLogsText(),
+    }));
+    return message ?? 'Could not submit the report.';
+  }, [repository, run]);
+
+  const getIssueReports = useCallback(async () => {
+    return (await run(() => repository.getIssueReports())) ?? [];
+  }, [repository, run]);
 
   const getLibrarianRequests = useCallback(async () => {
     return (await run(() => repository.getLibrarianRequests())) ?? [];
@@ -310,12 +398,14 @@ export function AppProvider({ children }) {
 
   const approveLibrarianRequest = useCallback(async (userId) => {
     const message = await run(() => repository.approveLibrarianRequest(userId));
+    appendLog('action', `Approve librarian request user #${userId} -> ${message ?? 'failed'}`);
     await refresh();
     return message ?? 'Could not approve request.';
   }, [repository, refresh, run]);
 
   const rejectLibrarianRequest = useCallback(async (userId) => {
     const message = await run(() => repository.rejectLibrarianRequest(userId));
+    appendLog('action', `Reject librarian request user #${userId} -> ${message ?? 'failed'}`);
     await refresh();
     return message ?? 'Could not reject request.';
   }, [repository, refresh, run]);
@@ -331,6 +421,9 @@ export function AppProvider({ children }) {
   const value = useMemo(() => {
     const now = new Date();
     const mine = currentUser ? borrowings.filter((t) => t.userId === currentUser.userId) : [];
+    const chatByPeer = {};
+    for (const c of chatConversations) chatByPeer[c.peerId] = c;
+    const chatUnread = chatConversations.reduce((sum, c) => sum + (c.unread || 0), 0);
     return {
       currentUser,
       books,
@@ -339,6 +432,10 @@ export function AppProvider({ children }) {
       notifications,
       reservations,
       borrowRequests,
+      chatContacts,
+      chatConversations,
+      chatByPeer,
+      chatUnread,
       stats,
       loading,
       initialized,
@@ -366,17 +463,22 @@ export function AppProvider({ children }) {
       approveBorrowRequest,
       rejectBorrowRequest,
       cancelBorrowRequest,
+      submitIssueReport,
+      getIssueReports,
       getLibrarianRequests,
       approveLibrarianRequest,
       rejectLibrarianRequest,
       shelfNoByBookName,
+      refreshChat,
+      fetchChatMessages,
+      sendChatMessage,
       resetDemoData,
     };
   }, [
-    currentUser, books, users, borrowings, notifications, reservations, borrowRequests, stats, loading, initialized, error,
+    currentUser, books, users, borrowings, notifications, reservations, borrowRequests, chatContacts, chatConversations, stats, loading, initialized, error,
     login, register, logout, changePassword, updateProfileImage, borrowBook, returnBook, payFees,
     addBook, updateBook, removeBook, reserveBook, cancelReservation, markNotificationRead,
-    approveBorrowRequest, rejectBorrowRequest, cancelBorrowRequest, getLibrarianRequests, approveLibrarianRequest, rejectLibrarianRequest, shelfNoByBookName, resetDemoData,
+    approveBorrowRequest, rejectBorrowRequest, cancelBorrowRequest, submitIssueReport, getIssueReports, getLibrarianRequests, approveLibrarianRequest, rejectLibrarianRequest, shelfNoByBookName, refreshChat, fetchChatMessages, sendChatMessage, resetDemoData,
   ]);
 
   return <AppContext value={value}>{children}</AppContext>;

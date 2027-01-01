@@ -193,3 +193,39 @@ API layer should fix them properly:
 2. Add the HttpServer bridge (Option A) with CORS; smoke-test with curl.
 3. Run the frontend with `VITE_USE_API=true`; fix contract mismatches.
 4. Hash passwords + externalize DB config; then consider Spring Boot (Option B).
+
+## Chat API (added)
+
+All chat endpoints require a Bearer token. Admins never take part in chat
+(callers with role `Admin` get no contacts, and any chat involving an
+Admin is rejected). Allowed pairs: Librarian<->Librarian,
+Librarian<->Member, Member<->Librarian; member-to-member returns 403.
+Messages live in the MongoDB `chat_messages` collection.
+
+| Endpoint | Method | Description |
+| --- | --- | --- |
+| `/api/chat/contacts` | GET | People the caller may chat with (librarians+members for librarians; librarians only for members; none for Admin) |
+| `/api/chat/conversations` | GET | Per-peer summary: `{ peerId, unread, lastAt, lastMessage }`, newest first |
+| `/api/chat/messages?peerId=<id>` | GET | Thread with a peer, oldest first; marks incoming messages read |
+| `/api/chat/messages` | POST | Send `{ receiverId, body }` (1-1000 chars); returns the created message and notifies the receiver |
+
+Message shape: `{ messageId, senderId, receiverId, senderName, receiverName, body, read, createdAt }`.
+The frontend polls conversations every 5s (unread badge) and the open thread every 3s.
+
+## Issue reports
+
+"Report an issue" (sidebar/topbar) asks for username + description and
+attaches the reporter's session logs automatically. The frontend captures
+app + network logs in `localStorage` **scoped to the logged-in user only**
+(per-user bucket `library_session_logs_<userId>`, entries stamped with the
+user id) from login until logout (cleared on logout), and sends them with
+the report — a report can never contain another user's logs. Network log
+entries include a truncated response snippet (tokens redacted). The log is
+attached at submit time but is **never shown to the reporter** — only an
+admin can view it (in the Issue reports list). Reports live in
+`issue_reports`.
+
+| Endpoint | Method | Description |
+| --- | --- | --- |
+| `/api/issues` | POST | Submit `{ userName, description, log }` (any logged-in user; userId/role stamped from the token) |
+| `/api/issues` | GET | List reports, newest first — **Admin only** |
