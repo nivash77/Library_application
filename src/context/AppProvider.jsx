@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
-import { config } from '../config';
-import { createRepository, LibraryError, SESSION_USER_ID_KEY } from '../repositories';
+import { createRepository, LibraryError, SESSION_ROLE_KEY, SESSION_USER_ID_KEY } from '../repositories';
 import { liveFee } from '../utils';
 
 const AppContext = createContext(null);
@@ -42,7 +41,8 @@ export function AppProvider({ children }) {
 
     const token = localStorage.getItem('library_token');
     const savedId = Number(localStorage.getItem(SESSION_USER_ID_KEY));
-    const who = knownUser || currentUser || (savedId ? { userId: savedId, role: null } : null);
+    const savedRole = localStorage.getItem(SESSION_ROLE_KEY);
+    const who = knownUser || currentUser || (savedId ? { userId: savedId, role: savedRole || null } : null);
     if (token) {
       try {
         const isLibrarian = who?.role === 'Librarian' || who?.role === 'Admin';
@@ -55,7 +55,9 @@ export function AppProvider({ children }) {
           setBorrowings(nextBorrowings);
           setCurrentUser((prev) => {
             const base = knownUser || prev;
-            return base ? (nextUsers.find((u) => u.userId === base.userId) ?? base) : prev;
+            const resolved = base ? (nextUsers.find((u) => u.userId === base.userId) ?? base) : prev;
+            if (resolved?.role) localStorage.setItem(SESSION_ROLE_KEY, resolved.role);
+            return resolved;
           });
         } else {
           const meId = who?.userId || savedId;
@@ -64,6 +66,7 @@ export function AppProvider({ children }) {
             setBorrowings(mine);
           }
           setUsers((prev) => (knownUser ? [knownUser] : prev.length ? prev : []));
+          if (knownUser?.role) localStorage.setItem(SESSION_ROLE_KEY, knownUser.role);
         }
         try { setNotifications(await repository.getNotifications?.() ?? []); } catch { /* ignore */ }
         try { setReservations(await repository.getReservations?.() ?? []); } catch { /* ignore */ }
@@ -89,16 +92,21 @@ export function AppProvider({ children }) {
         if (token && repository.getMe) {
           try {
             me = await repository.getMe();
-            if (!cancelled && me) setCurrentUser(me);
+            if (!cancelled && me) {
+              setCurrentUser(me);
+              if (me.role) localStorage.setItem(SESSION_ROLE_KEY, me.role);
+            }
           } catch (e) {
             // Only clear session on explicit auth failure, not on network errors.
             if (e && (e.status === 401 || e.status === 403)) {
               localStorage.removeItem('library_token');
               localStorage.removeItem(SESSION_USER_ID_KEY);
+              localStorage.removeItem(SESSION_ROLE_KEY);
             } else {
-              // keep token; fall back to stored user id so refresh can still work
+              // keep token; fall back to stored session so refresh can still work
               const savedId = Number(localStorage.getItem(SESSION_USER_ID_KEY));
-              if (savedId > 0) me = { userId: savedId, role: null };
+              const savedRole = localStorage.getItem(SESSION_ROLE_KEY);
+              if (savedId > 0) me = { userId: savedId, role: savedRole || null };
             }
           }
         }
@@ -138,6 +146,7 @@ export function AppProvider({ children }) {
       }
       setCurrentUser(user);
       localStorage.setItem(SESSION_USER_ID_KEY, String(user.userId));
+      if (user.role) localStorage.setItem(SESSION_ROLE_KEY, user.role);
       await refresh(user);
       return true;
     },
@@ -158,6 +167,7 @@ export function AppProvider({ children }) {
       const user = me ?? { userId: id, userName: input.userName, email: input.email, role: 'User' };
       setCurrentUser(user);
       localStorage.setItem(SESSION_USER_ID_KEY, String(id));
+      if (user.role) localStorage.setItem(SESSION_ROLE_KEY, user.role);
       await refresh(user);
       return serverMessage || `Registered successfully. Welcome, ${input.userName}!`;
     },
@@ -166,7 +176,13 @@ export function AppProvider({ children }) {
 
   const logout = useCallback(() => {
     setCurrentUser(null);
+    setUsers([]);
+    setBorrowings([]);
+    setNotifications([]);
+    setReservations([]);
+    setBorrowRequests([]);
     localStorage.removeItem(SESSION_USER_ID_KEY);
+    localStorage.removeItem(SESSION_ROLE_KEY);
     if (repository.setToken) repository.setToken(null);
   }, [repository]);
 
@@ -288,6 +304,22 @@ export function AppProvider({ children }) {
     return message ?? 'Could not cancel request.';
   }, [repository, refresh, run]);
 
+  const getLibrarianRequests = useCallback(async () => {
+    return (await run(() => repository.getLibrarianRequests())) ?? [];
+  }, [repository, run]);
+
+  const approveLibrarianRequest = useCallback(async (userId) => {
+    const message = await run(() => repository.approveLibrarianRequest(userId));
+    await refresh();
+    return message ?? 'Could not approve request.';
+  }, [repository, refresh, run]);
+
+  const rejectLibrarianRequest = useCallback(async (userId) => {
+    const message = await run(() => repository.rejectLibrarianRequest(userId));
+    await refresh();
+    return message ?? 'Could not reject request.';
+  }, [repository, refresh, run]);
+
   const resetDemoData = useCallback(async () => {
     await run(async () => {
       await repository.resetDemoData();
@@ -311,7 +343,7 @@ export function AppProvider({ children }) {
       loading,
       initialized,
       error,
-      isApiMode: config.useApi,
+      isApiMode: true,
       myBorrowings: mine,
       myPendingFees: mine.filter((t) => !t.isPaid).reduce((sum, t) => sum + liveFee(t, now), 0),
       bookById: (id) => books.find((b) => b.bookId === id),
@@ -334,6 +366,9 @@ export function AppProvider({ children }) {
       approveBorrowRequest,
       rejectBorrowRequest,
       cancelBorrowRequest,
+      getLibrarianRequests,
+      approveLibrarianRequest,
+      rejectLibrarianRequest,
       shelfNoByBookName,
       resetDemoData,
     };
@@ -341,7 +376,7 @@ export function AppProvider({ children }) {
     currentUser, books, users, borrowings, notifications, reservations, borrowRequests, stats, loading, initialized, error,
     login, register, logout, changePassword, updateProfileImage, borrowBook, returnBook, payFees,
     addBook, updateBook, removeBook, reserveBook, cancelReservation, markNotificationRead,
-    approveBorrowRequest, rejectBorrowRequest, cancelBorrowRequest, shelfNoByBookName, resetDemoData,
+    approveBorrowRequest, rejectBorrowRequest, cancelBorrowRequest, getLibrarianRequests, approveLibrarianRequest, rejectLibrarianRequest, shelfNoByBookName, resetDemoData,
   ]);
 
   return <AppContext value={value}>{children}</AppContext>;

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ShieldCheck, UserX, Users } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { ShieldCheck, UserX } from 'lucide-react';
 
 import { EmptyState } from '../../components/EmptyState';
 import { RoleChip } from '../../components/StatusChips';
@@ -8,38 +8,32 @@ import { useApp } from '../../context/AppProvider';
 import { initials } from '../../utils';
 
 export function UsersScreen() {
-  const { users, currentUser } = useApp();
+  const { users, currentUser, getLibrarianRequests, approveLibrarianRequest, rejectLibrarianRequest } = useApp();
   const toast = useToast();
   const isAdmin = currentUser?.role === 'Admin';
-  const repo = (window.__repo_unused, null);
-  // Access repository through global app context pattern: we'll use fetch via actions exposed? simpler: call API through window-less approach.
-  // We'll use the app's repository via a lightweight fetch here.
   const [requests, setRequests] = useState([]);
   const [busy, setBusy] = useState(false);
 
-  const loadRequests = async () => {
-    if (!isAdmin) return;
-    try {
-      const token = localStorage.getItem('library_token');
-      const base = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:18080').replace(/\/$/, '');
-      const res = await fetch(`${base}/api/admin/librarian-requests`, { headers: { Authorization: `Bearer ${token}` } });
-      const body = await res.json().catch(() => []);
-      setRequests(Array.isArray(body) ? body : (body?.data ?? []));
-    } catch {
-      // ignore
+  const loadRequests = useCallback(async () => {
+    if (!isAdmin) {
+      setRequests([]);
+      return;
     }
-  };
+    const data = await getLibrarianRequests();
+    setRequests(Array.isArray(data) ? data : []);
+  }, [getLibrarianRequests, isAdmin]);
 
-  useEffect(() => { loadRequests(); }, [isAdmin]);
+  useEffect(() => {
+    loadRequests();
+  }, [loadRequests]);
 
   const act = async (id, kind) => {
     setBusy(true);
     try {
-      const token = localStorage.getItem('library_token');
-      const base = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:18080').replace(/\/$/, '');
-      const res = await fetch(`${base}/api/admin/librarian-requests/${id}/${kind}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{}' });
-      const body = await res.json().catch(() => null);
-      toast(body?.message || (res.ok ? 'Done.' : 'Failed.'));
+      const message = kind === 'approve'
+        ? await approveLibrarianRequest(id)
+        : await rejectLibrarianRequest(id);
+      toast(message);
       await loadRequests();
     } finally {
       setBusy(false);

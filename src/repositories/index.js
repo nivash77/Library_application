@@ -9,4 +9,4 @@ export function createRepository() {
   return new ApiLibraryRepository(config.apiBaseUrl);
 }
 
-export { LibraryError, SESSION_USER_ID_KEY } from './libraryRepository';
+export { LibraryError, SESSION_USER_ID_KEY, SESSION_ROLE_KEY } from './libraryRepository';

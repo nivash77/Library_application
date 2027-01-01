@@ -8,7 +8,6 @@
 const viteEnv = import.meta.env;
 
 export const config = {
-  useApi: viteEnv.VITE_USE_API !== 'false',
   // Host port 18080 is used by default to avoid conflicts with other Windows services on 8080.
   // Docker compose maps host 18080 -> container 8080. Override with VITE_API_BASE_URL in .env.local.
   apiBaseUrl: viteEnv.VITE_API_BASE_URL ?? 'http://localhost:18080',

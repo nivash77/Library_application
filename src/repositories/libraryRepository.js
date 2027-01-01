@@ -44,3 +44,4 @@ export class LibraryError extends Error {
 }
 
 export const SESSION_USER_ID_KEY = 'library_session_user_id_v1';
+export const SESSION_ROLE_KEY = 'library_session_role_v1';

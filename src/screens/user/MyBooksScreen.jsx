@@ -61,8 +61,8 @@ export function MyBooksScreen() {
               <IndianRupee size={16} /> Pay fees (₹{fee})
             </button>
           )}
-          {loan.isPaid && loan.isReturned && <span className="chip chip--neutral">No fees</span>}
-          {loan.isPaid && loan.feesAmount === 0 && loan.isReturned && <span className="chip chip--green">Settled</span>}
+          {loan.isPaid && loan.isReturned && loan.feesAmount === 0 && <span className="chip chip--green">Settled</span>}
+          {loan.isPaid && loan.isReturned && loan.feesAmount > 0 && <span className="chip chip--neutral">Fees paid</span>}
         </div>
       </article>
     );

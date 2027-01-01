@@ -57,7 +57,7 @@ export function BorrowingsScreen() {
             <div className="loan-card__head">
               <div>
                 <h3>{book?.bookName ?? `Book #${r.bookId}`}</h3>
-                <p className="muted">Requested by {user?.userName ?? User } · Expires {formatDate(r.expiresAt)}</p>
+                <p className="muted">Requested by {user?.userName ?? `User ${r.userId}`} · Expires {formatDate(r.expiresAt)}</p>
                 {expired && <p className="error-text">Expired (will auto-reject on next refresh).</p>}
               </div>
               <span className="chip chip--amber">PENDING</span>

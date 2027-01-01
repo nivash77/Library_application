@@ -16,7 +16,7 @@ export function BookDetailScreen() {
   const { bookId } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { bookById, borrowBook, reserveBook, myActiveLoanFor, myPendingFees, loading, currentUser, borrowRequests, cancelBorrowRequest } = useApp();
+  const { bookById, borrowBook, reserveBook, myActiveLoanFor, myPendingFees, loading, currentUser, borrowRequests } = useApp();
 
   const id = Number(bookId);
   const book = Number.isFinite(id) ? bookById(id) : undefined;
@@ -112,7 +112,7 @@ export function BookDetailScreen() {
 function BackButton() {
   const navigate = useNavigate();
   return (
-    <button type="button" className="btn btn--ghost back-btn" onClick={() => navigate(-1)}>
+    <button type="button" className="btn btn--ghost back-btn" onClick={() => navigate('/catalog')}>
       <ArrowLeft size={17} /> Back to catalog
     </button>
   );
