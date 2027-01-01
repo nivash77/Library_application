@@ -71,8 +71,7 @@ export function MainLayout() {
         { to: '/borrowings', label: 'Borrowings', icon: ReceiptText },
         { to: '/users', label: admin ? 'Manage users' : 'Users', icon: Users },
         { to: '/notifications', label: 'Alerts', icon: Bell, badge: unread },
-        // Admins do not take part in chat — librarians and members only.
-        ...(admin ? [] : [chatItem]),
+        chatItem,
         { to: '/account', label: 'Account', icon: UserIcon },
       ]
     : [
@@ -84,8 +83,13 @@ export function MainLayout() {
       ];
 
   const title = TITLES[location.pathname] ?? (location.pathname.startsWith('/books/') ? 'Book details' : 'Library');
+  const chatSubtitle = admin
+    ? 'Chat with librarians and members'
+    : librarian
+      ? 'Admin, librarian, and member conversations'
+      : 'Chat with librarians and admins';
   const subtitle = location.pathname === '/chat'
-    ? (librarian ? 'Librarian and member chats' : 'Chat with a librarian')
+    ? chatSubtitle
     : (SUBTITLES[location.pathname] ?? (location.pathname.startsWith('/books/') ? 'Details and availability' : 'Library workspace'));
   const today = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 

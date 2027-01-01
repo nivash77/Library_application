@@ -8,8 +8,8 @@ import { useToast } from '../../components/Toast';
 import { useApp } from '../../context/AppProvider';
 import { initials } from '../../utils';
 
-// Admins never take part in chat — only Librarians and Members do.
-const isStaffRole = (role) => role === 'Librarian';
+// Chat staff roles are librarians and admins.
+const isStaffRole = (role) => role === 'Librarian' || role === 'Admin';
 
 function timeLabel(iso) {
   const d = new Date(iso);
@@ -18,10 +18,9 @@ function timeLabel(iso) {
 }
 
 /**
- * Chat — separate conversations by audience:
- *  - Librarian: a "Librarians" group and a "Members" group.
- *  - Member: only librarians to chat with.
- *  - Admin: no chat (the backend also rejects every chat involving Admin).
+ * Chat — conversations are grouped by role:
+ *  - Admin/Librarian: Admins, Librarians, and Members groups.
+ *  - Member: Admins and Librarians groups.
  * Messages refresh by polling; the backend marks incoming mail read when
  * a conversation is loaded.
  */
@@ -37,27 +36,35 @@ export function ChatScreen() {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const messagesRef = useRef(null);
+  const peerHandledRef = useRef(0);
 
-  const staff = isStaffRole(currentUser?.role);
-  const librarians = useMemo(() => chatContacts.filter((u) => isStaffRole(u.role)), [chatContacts]);
+  const isAdmin = currentUser?.role === 'Admin';
+  const staff = isStaffRole(currentUser?.role) || isAdmin;
+  const librarians = useMemo(() => chatContacts.filter((u) => u.role === 'Librarian'), [chatContacts]);
   const members = useMemo(() => chatContacts.filter((u) => u.role === 'User'), [chatContacts]);
+  const admins = useMemo(() => chatContacts.filter((u) => u.role === 'Admin'), [chatContacts]);
   const selected = chatContacts.find((u) => u.userId === selectedId) ?? null;
-  const selectedIsStaff = selected ? isStaffRole(selected.role) : false;
 
   // Refresh contacts/conversations whenever the chat screen is opened.
   useEffect(() => {
     refreshChat();
   }, [refreshChat]);
 
-  // Pick a sensible default conversation: ?peerId= link wins, else first
-  // unread, else first contact.
+  // Pick a sensible default conversation. A ?peerId= deep link is applied
+  // once; after that the user's own click selection must win.
   useEffect(() => {
     if (chatContacts.length === 0) return;
+
     if (peerParam > 0 && chatContacts.some((u) => u.userId === peerParam)) {
-      if (selectedId !== peerParam) setSelectedId(peerParam);
+      if (peerHandledRef.current !== peerParam) {
+        peerHandledRef.current = peerParam;
+        setSelectedId(peerParam);
+      }
       return;
     }
+
     if (selectedId != null && chatContacts.some((u) => u.userId === selectedId)) return;
+
     const withUnread = chatContacts.find((u) => (chatByPeer[u.userId]?.unread || 0) > 0);
     setSelectedId((withUnread || chatContacts[0]).userId);
   }, [chatContacts, chatByPeer, selectedId, peerParam]);
@@ -69,18 +76,22 @@ export function ChatScreen() {
       return undefined;
     }
     let cancelled = false;
-    const load = async () => {
+    const load = async (withSummary = false) => {
+      if (document.hidden) return;
       const rows = await fetchChatMessages(selectedId);
       if (!cancelled) {
         setMessages(rows);
-        refreshChat();
+        if (withSummary) refreshChat();
       }
     };
-    load();
-    const t = setInterval(load, 3000);
+    load(true);
+    const t = setInterval(() => load(false), 10000);
+    const onVisible = () => { if (!document.hidden) load(true); };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [selectedId, fetchChatMessages, refreshChat]);
 
@@ -93,37 +104,40 @@ export function ChatScreen() {
     e.preventDefault();
     const text = draft.trim();
     if (!text || selectedId == null || sending) return;
+
+    const tempId = `pending-${Date.now()}`;
+    const optimistic = {
+      messageId: tempId,
+      senderId: currentUser?.userId,
+      receiverId: selectedId,
+      senderName: currentUser?.userName,
+      receiverName: selected?.userName,
+      body: text,
+      read: false,
+      createdAt: new Date().toISOString(),
+      pending: true,
+    };
+
     setSending(true);
+    setDraft('');
+    setMessages((prev) => [...prev, optimistic]);
     try {
       const sent = await sendChatMessage(selectedId, text);
-      setDraft('');
-      if (sent) setMessages((prev) => [...prev, sent]);
+      if (sent) {
+        setMessages((prev) => prev.map((m) => (m.messageId === tempId ? sent : m)));
+      } else {
+        setMessages((prev) => prev.filter((m) => m.messageId !== tempId));
+        setDraft(text);
+        toast('Message could not be confirmed. Please try again.');
+      }
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.messageId !== tempId));
+      setDraft(text);
       toast(err?.message || 'Could not send the message. Please try again.');
     } finally {
       setSending(false);
     }
   };
-
-  if (currentUser?.role === 'Admin') {
-    return (
-      <div className="stack">
-        <div className="page-head">
-          <div>
-            <h2>Chat</h2>
-            <p>Chat is between librarians and members.</p>
-          </div>
-        </div>
-        <section className="card">
-          <EmptyState
-            icon={MessagesSquare}
-            title="Chat is not available for admin accounts"
-            subtitle="Admins manage users, books, and issue reports. Librarians and members chat with each other."
-          />
-        </section>
-      </div>
-    );
-  }
 
   const contactRow = (user) => {
     const conversation = chatByPeer[user.userId];
@@ -135,6 +149,8 @@ export function ChatScreen() {
       <button
         key={user.userId}
         type="button"
+        data-user-id={user.userId}
+        data-role={user.role}
         className={`chat-contact${user.userId === selectedId ? ' is-active' : ''}`}
         onClick={() => setSelectedId(user.userId)}
         aria-current={user.userId === selectedId ? 'true' : undefined}
@@ -165,11 +181,13 @@ export function ChatScreen() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h2>{staff ? 'Chats' : 'Chat with a librarian'}</h2>
+          <h2>{staff ? 'Chats' : 'Chat'}</h2>
           <p>
-            {staff
-              ? 'Separate chats for the library team and for members.'
-              : 'Message a librarian about books, loans, or fees.'}
+            {isAdmin
+              ? 'Chat with librarians and members.'
+              : staff
+                ? 'Separate chats for admins, librarians, and members.'
+                : 'Message a librarian or admin for help.'}
           </p>
         </div>
       </div>
@@ -179,9 +197,7 @@ export function ChatScreen() {
           <EmptyState
             icon={MessagesSquare}
             title="No one to chat with yet"
-            subtitle={staff
-              ? 'Members and librarians will appear here as soon as accounts exist.'
-              : 'No librarian account is registered yet. Please visit the library desk for help.'}
+            subtitle={staff ? 'Contacts will appear here as soon as accounts exist.' : 'No staff account is available yet.'}
           />
         </section>
       ) : (
@@ -189,11 +205,15 @@ export function ChatScreen() {
           <aside className="card chat-contacts" aria-label="Contacts">
             {staff ? (
               <>
+                {renderGroup('Admins', admins)}
                 {renderGroup('Librarians', librarians)}
                 {renderGroup('Members', members)}
               </>
             ) : (
-              renderGroup('Librarians', librarians)
+              <>
+                {renderGroup('Admins', admins)}
+                {renderGroup('Librarians', librarians)}
+              </>
             )}
           </aside>
 
@@ -207,7 +227,11 @@ export function ChatScreen() {
                   <div className="grow">
                     <strong>{selected.userName}</strong>
                     <span className="chat-pane__sub">
-                      {selectedIsStaff ? (staff ? 'Librarian chat' : 'Library team') : 'Member chat'}
+                      {selected.role === 'Admin'
+                        ? 'Admin conversation'
+                        : selected.role === 'Librarian'
+                          ? 'Librarian conversation'
+                          : 'Member conversation'}
                     </span>
                   </div>
                   <RoleChip role={selected.role} />
@@ -224,7 +248,7 @@ export function ChatScreen() {
                       return (
                         <div key={m.messageId} className={`chat-msg${mine ? ' chat-msg--mine' : ' chat-msg--theirs'}`}>
                           <span className="chat-msg__body">{m.body}</span>
-                          <span className="chat-msg__time">{timeLabel(m.createdAt)}{mine ? (m.read ? ' · Seen' : ' · Sent') : ''}</span>
+                          <span className="chat-msg__time">{timeLabel(m.createdAt)}{mine ? (m.pending ? ' · Sending…' : m.read ? ' · Seen' : ' · Sent') : ''}</span>
                         </div>
                       );
                     })

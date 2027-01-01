@@ -89,23 +89,45 @@ export class ApiLibraryRepository {
 
   async request(path, init) {
     let response;
-    const method = init?.method || 'GET';
+    const method = (init?.method || 'GET').toUpperCase();
     const startedAt = Date.now();
     const reqBytes = init?.body ? new Blob([init.body]).size : 0;
     const auth = this.token ? { Authorization: `Bearer ${this.token}` } : {};
-    try {
-      response = await fetch(this.url(path), {
-        ...init,
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...auth, ...(init?.headers ?? {}) },
-        signal: AbortSignal.timeout(10_000),
-      });
-    } catch (err) {
-      appendLog('network-error', `${method} ${path} -> FAILED (${Date.now() - startedAt}ms): ${err?.name || 'network error'}`, {
+    const timeoutMs = method === 'GET' ? 30_000 : 15_000;
+    const maxAttempts = method === 'GET' ? 2 : 1;
+    const headers = { Accept: 'application/json', ...auth, ...(init?.headers ?? {}) };
+    // A JSON content type is only needed for requests with a body. Setting it
+    // on every GET makes CORS preflight behavior less cache-friendly.
+    if (init?.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+    let lastErr;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        response = await fetch(this.url(path), {
+          ...init,
+          headers,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (method === 'GET' && [502, 503, 504].includes(response.status) && attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 600 * attempt));
+          continue;
+        }
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 600 * attempt));
+          continue;
+        }
+      }
+    }
+    if (lastErr || !response) {
+      appendLog('network-error', `${method} ${path} -> FAILED (${Date.now() - startedAt}ms): ${lastErr?.name || 'network error'}`, {
         ms: Date.now() - startedAt,
         reqBytes,
       });
       throw new LibraryError(
-        `Cannot reach the backend at ${this.baseUrl}. Start the database + API first: in WSL run "cd /mnt/m/Project/LibraryManagement && docker compose up --build" (or run api.ApiServer locally). Then refresh this page.`,
+        `Cannot reach the backend at ${this.baseUrl}. It may be starting up (cold start). Please wait a moment and try again.`,
       );
     }
     const durationMs = Date.now() - startedAt;

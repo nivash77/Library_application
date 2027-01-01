@@ -31,54 +31,27 @@ export function AppProvider({ children }) {
   const [error, setError] = useState(null);
 
   const refresh = useCallback(async (knownUser) => {
-    const nextBooks = await repository.getAllBooks();
-    setBooks(nextBooks);
-    try {
-      const s = await repository.getStats?.();
-      if (s) setStats({ books: s.books, users: s.users });
-      else setStats({ books: nextBooks.length, users: 0 });
-    } catch {
-      setStats({ books: nextBooks.length, users: 0 });
-    }
-
     const token = localStorage.getItem('library_token');
     const savedId = Number(localStorage.getItem(SESSION_USER_ID_KEY));
     const savedRole = localStorage.getItem(SESSION_ROLE_KEY);
     const who = knownUser || currentUser || (savedId ? { userId: savedId, role: savedRole || null } : null);
-    if (token) {
-      try {
-        const isLibrarian = who?.role === 'Librarian' || who?.role === 'Admin';
-        if (isLibrarian) {
-          const [nextUsers, nextBorrowings] = await Promise.all([
-            repository.getAllUsers(),
-            repository.getAllBorrowings(),
-          ]);
-          setUsers(nextUsers);
-          setBorrowings(nextBorrowings);
-          setCurrentUser((prev) => {
-            const base = knownUser || prev;
-            const resolved = base ? (nextUsers.find((u) => u.userId === base.userId) ?? base) : prev;
-            if (resolved?.role) localStorage.setItem(SESSION_ROLE_KEY, resolved.role);
-            return resolved;
-          });
-        } else {
-          const meId = who?.userId || savedId;
-          if (meId) {
-            const mine = await repository.getBorrowingsForUser(meId).catch(() => []);
-            setBorrowings(mine);
-          }
-          setUsers((prev) => (knownUser ? [knownUser] : prev.length ? prev : []));
-          if (knownUser?.role) localStorage.setItem(SESSION_ROLE_KEY, knownUser.role);
-        }
-        try { setNotifications(await repository.getNotifications?.() ?? []); } catch { /* ignore */ }
-        try { setReservations(await repository.getReservations?.() ?? []); } catch { /* ignore */ }
-        try { setBorrowRequests(await repository.getBorrowRequests?.() ?? []); } catch { /* ignore */ }
-        try { setChatContacts(await repository.getChatContacts?.() ?? []); } catch { /* ignore */ }
-        try { setChatConversations(await repository.getChatConversations?.() ?? []); } catch { /* ignore */ }
-      } catch {
-        // ignore protected fetch errors (e.g. not logged in yet)
-      }
-    } else {
+    const isStaff = who?.role === 'Librarian' || who?.role === 'Admin';
+
+    // Public catalog data loads in parallel and must never block the
+    // authenticated shell/chat if the free backend is cold-starting.
+    const [booksResult, statsResult] = await Promise.allSettled([
+      repository.getAllBooks(),
+      repository.getStats ? repository.getStats() : Promise.resolve(null),
+    ]);
+    if (booksResult.status === 'fulfilled') setBooks(booksResult.value || []);
+    const nextStats = statsResult.status === 'fulfilled' ? statsResult.value : null;
+    if (nextStats) {
+      setStats({ books: nextStats.books, users: nextStats.users });
+    } else if (booksResult.status === 'fulfilled') {
+      setStats((prev) => ({ ...prev, books: (booksResult.value || []).length }));
+    }
+
+    if (!token) {
       setUsers([]);
       setBorrowings([]);
       setNotifications([]);
@@ -86,27 +59,78 @@ export function AppProvider({ children }) {
       setBorrowRequests([]);
       setChatContacts([]);
       setChatConversations([]);
+      return;
+    }
+
+    try {
+      if (isStaff) {
+        const [usersResult, borrowingsResult, notResult, reservationsResult, requestsResult, contactsResult, conversationsResult] = await Promise.allSettled([
+          repository.getAllUsers(),
+          repository.getAllBorrowings(),
+          repository.getNotifications ? repository.getNotifications() : Promise.resolve([]),
+          repository.getReservations ? repository.getReservations() : Promise.resolve([]),
+          repository.getBorrowRequests ? repository.getBorrowRequests() : Promise.resolve([]),
+          repository.getChatContacts ? repository.getChatContacts() : Promise.resolve([]),
+          repository.getChatConversations ? repository.getChatConversations() : Promise.resolve([]),
+        ]);
+
+        if (usersResult.status === 'fulfilled') {
+          const nextUsers = usersResult.value || [];
+          setUsers(nextUsers);
+          setCurrentUser((prev) => {
+            const base = knownUser || prev;
+            const resolved = base ? (nextUsers.find((u) => u.userId === base.userId) ?? base) : prev;
+            if (resolved?.role) localStorage.setItem(SESSION_ROLE_KEY, resolved.role);
+            return resolved;
+          });
+        }
+        if (borrowingsResult.status === 'fulfilled') setBorrowings(borrowingsResult.value || []);
+        if (notResult.status === 'fulfilled') setNotifications(notResult.value || []);
+        if (reservationsResult.status === 'fulfilled') setReservations(reservationsResult.value || []);
+        if (requestsResult.status === 'fulfilled') setBorrowRequests(requestsResult.value || []);
+        if (contactsResult.status === 'fulfilled') setChatContacts(contactsResult.value || []);
+        if (conversationsResult.status === 'fulfilled') setChatConversations(conversationsResult.value || []);
+      } else {
+        const meId = who?.userId || savedId;
+        const [borrowingsResult, notResult, reservationsResult, contactsResult, conversationsResult] = await Promise.allSettled([
+          meId ? repository.getBorrowingsForUser(meId) : Promise.resolve([]),
+          repository.getNotifications ? repository.getNotifications() : Promise.resolve([]),
+          repository.getReservations ? repository.getReservations() : Promise.resolve([]),
+          repository.getChatContacts ? repository.getChatContacts() : Promise.resolve([]),
+          repository.getChatConversations ? repository.getChatConversations() : Promise.resolve([]),
+        ]);
+
+        if (borrowingsResult.status === 'fulfilled') setBorrowings(borrowingsResult.value || []);
+        setUsers((prev) => (knownUser ? [knownUser] : prev));
+        if (knownUser?.role) localStorage.setItem(SESSION_ROLE_KEY, knownUser.role);
+        if (notResult.status === 'fulfilled') setNotifications(notResult.value || []);
+        if (reservationsResult.status === 'fulfilled') setReservations(reservationsResult.value || []);
+        if (contactsResult.status === 'fulfilled') setChatContacts(contactsResult.value || []);
+        if (conversationsResult.status === 'fulfilled') setChatConversations(conversationsResult.value || []);
+      }
+    } catch {
+      // Individual requests use allSettled; this is only a defensive boundary.
     }
   }, [repository, currentUser]);
 
-  /** Lightweight chat refresh (contacts + conversation summaries/unread). Errors keep last state. */
+  /** Lightweight chat refresh (contacts + conversation summaries/unread). One failing endpoint must not discard the other. */
   const refreshChat = useCallback(async () => {
-    try {
-      const [contacts, conversations] = await Promise.all([
-        repository.getChatContacts ? repository.getChatContacts() : Promise.resolve([]),
-        repository.getChatConversations ? repository.getChatConversations() : Promise.resolve([]),
-      ]);
-      setChatContacts(contacts || []);
-      setChatConversations(conversations || []);
-    } catch { /* keep last known chat state */ }
+    const [contactsResult, conversationsResult] = await Promise.allSettled([
+      repository.getChatContacts ? repository.getChatContacts() : Promise.resolve([]),
+      repository.getChatConversations ? repository.getChatConversations() : Promise.resolve([]),
+    ]);
+    if (contactsResult.status === 'fulfilled') setChatContacts(contactsResult.value || []);
+    if (conversationsResult.status === 'fulfilled') setChatConversations(conversationsResult.value || []);
   }, [repository]);
 
   // Poll chat summaries while logged in so unread badges stay current.
   useEffect(() => {
     if (!currentUser) return undefined;
-    refreshChat();
-    const t = setInterval(refreshChat, 5000);
-    return () => clearInterval(t);
+    const run = () => { if (!document.hidden) refreshChat(); };
+    run();
+    const t = setInterval(run, 15000);
+    document.addEventListener('visibilitychange', run);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', run); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser?.userId, refreshChat]);
 
@@ -141,11 +165,21 @@ export function AppProvider({ children }) {
             }
           }
         }
-        await refresh(me);
+        if (!cancelled) {
+          // The shell can render as soon as the session is known. List/chat
+          // data then streams in without keeping the full-screen loader up.
+          setInitialized(true);
+          refresh(me).catch((refreshError) => {
+            if (!cancelled) {
+              setError(refreshError instanceof LibraryError ? refreshError.message : 'Could not load library data.');
+            }
+          });
+        }
       } catch (e) {
-        if (!cancelled) setError(e instanceof LibraryError ? e.message : 'Could not load library data.');
-      } finally {
-        if (!cancelled) setInitialized(true);
+        if (!cancelled) {
+          setError(e instanceof LibraryError ? e.message : 'Could not restore the session.');
+          setInitialized(true);
+        }
       }
     })();
     return () => {

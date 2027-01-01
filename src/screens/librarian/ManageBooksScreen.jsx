@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookX, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 
+import { BookCoverThumb } from '../../components/Book3D';
 import { EmptyState } from '../../components/EmptyState';
 import { AvailabilityChip } from '../../components/StatusChips';
 import { useToast } from '../../components/Toast';
@@ -141,7 +142,8 @@ export function ManageBooksScreen() {
         />
       ) : (
         visible.map((book) => (
-          <article className="card list-row" key={book.bookId}>
+          <article className="card list-row manage-book-row" key={book.bookId}>
+            <BookCoverThumb book={book} />
             <div className="grow">
               <strong>{book.bookName}</strong>
               <p className="muted">
