@@ -6,7 +6,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { BorrowingChip } from '../../components/StatusChips';
 import { useToast } from '../../components/Toast';
 import { useApp } from '../../context/AppProvider';
-import { formatDate, liveFee } from '../../utils';
+import { formatDate, formatMoney, liveFee } from '../../utils';
 
 /**
  * My Books: active loans (return here) + history with fees/payments.
@@ -72,7 +72,7 @@ export function MyBooksScreen() {
     <div>
       {myPendingFees > 0 && (
         <p className="callout callout--warn">
-          <strong>Pending fees: ₹{myPendingFees}.</strong> You cannot borrow new books until this is
+          <strong>Pending fees: {formatMoney(myPendingFees)}.</strong> You cannot borrow new books until this is
           cleared.
         </p>
       )}

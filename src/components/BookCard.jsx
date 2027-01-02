@@ -1,21 +1,50 @@
+import { useRef } from 'react';
 import { Link } from 'react-router-dom';
 
 import { bookCanBorrow } from '../types';
-import { bookMonogram, coverColor, formatMoney } from '../utils';
+import { formatMoney } from '../utils';
+import { Book3D } from './Book3D';
 import { AvailabilityChip, MiniChip } from './StatusChips';
 
-/** Catalog tile. The "cover" is generated (color + initial) — no image assets needed. */
+/** Catalog tile with a physical 3D book that tilts toward the pointer. */
 export function BookCard({ book }) {
+  const ref = useRef(null);
+
+  const onMove = (e) => {
+    const el = ref.current;
+    if (!el) return;
+    if (!window.matchMedia('(pointer: fine)').matches) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const r = el.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width;
+    const py = (e.clientY - r.top) / r.height;
+    el.style.setProperty('--ry', `${((px - 0.5) * 2 * 6).toFixed(2)}deg`);
+    el.style.setProperty('--rx', `${((0.5 - py) * 2 * 5).toFixed(2)}deg`);
+  };
+
+  const onLeave = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.setProperty('--rx', '0deg');
+    el.style.setProperty('--ry', '0deg');
+  };
+
   return (
-    <Link to={`/books/${book.bookId}`} className="book-card">
-      <div className="book-card__cover" style={{ background: coverColor(book.bookId) }}>
-        <span className="book-card__monogram">{bookMonogram(book.bookName)}</span>
-        <span className="book-card__author">{book.author}</span>
+    <Link
+      ref={ref}
+      to={`/books/${book.bookId}`}
+      className="book-card"
+      onPointerMove={onMove}
+      onPointerLeave={onLeave}
+      aria-label={`${book.bookName} by ${book.author}`}
+    >
+      <div className="book-card__stage">
+        <Book3D book={book} size="sm" />
       </div>
       <div className="book-card__body">
         <h3>{book.bookName}</h3>
         <p>
-          {book.author} · {formatMoney(book.amount)}
+          {book.author} <span className="book-card__dot" aria-hidden="true">·</span> {formatMoney(book.amount)}
         </p>
         <div className="chip-row">
           <AvailabilityChip book={book} />

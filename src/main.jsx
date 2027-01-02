@@ -5,6 +5,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ToastProvider } from './components/Toast';
 import { AppProvider, useApp } from './context/AppProvider';
 import { AuthScreen } from './screens/auth/AuthScreen';
+import { ChatScreen } from './screens/chat/ChatScreen';
 import { MainLayout, RequireLibrarian } from './screens/shell/MainLayout';
 import { BookDetailScreen } from './screens/user/BookDetailScreen';
 import { CatalogScreen } from './screens/user/CatalogScreen';
@@ -29,7 +30,8 @@ import './styles.css';
  */
 function RoleHome() {
   const { currentUser } = useApp();
-  return <Navigate to={currentUser?.role === 'Librarian' ? '/dashboard' : '/catalog'} replace />;
+  const isStaff = currentUser?.role === 'Librarian' || currentUser?.role === 'Admin';
+  return <Navigate to={isStaff ? '/dashboard' : '/catalog'} replace />;
 }
 
 createRoot(document.getElementById('root')).render(
@@ -45,6 +47,7 @@ createRoot(document.getElementById('root')).render(
               <Route path="books/:bookId" element={<BookDetailScreen />} />
               <Route path="my-books" element={<MyBooksScreen />} />
               <Route path="notifications" element={<NotificationsScreen />} />
+              <Route path="chat" element={<ChatScreen />} />
               <Route path="account" element={<AccountScreen />} />
               <Route element={<RequireLibrarian />}>
                 <Route path="dashboard" element={<DashboardScreen />} />

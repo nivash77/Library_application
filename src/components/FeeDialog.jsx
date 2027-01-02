@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 import { validatePositiveInt } from '../utils';
@@ -31,7 +32,7 @@ export function FeeDialog({ open, bookName, pendingFee, onClose, onPay }) {
     onPay(Number(amount));
   };
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={`Pay fees for ${bookName}`} onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal__head">
@@ -64,6 +65,7 @@ export function FeeDialog({ open, bookName, pendingFee, onClose, onPay }) {
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

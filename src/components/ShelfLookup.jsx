@@ -4,8 +4,8 @@ import { LayoutGrid, Search } from 'lucide-react';
 import { useApp } from '../context/AppProvider';
 
 /**
- * "Shelf number of Book" — Java console option (UserDAOImpl.getSelfNoByBookName),
- * reused by the user Account screen and the librarian Dashboard.
+ * "Shelf number of Book" — find which shelf a title sits on.
+ * Reused by the user Account screen and the librarian Dashboard.
  */
 export function ShelfLookup() {
   const { shelfNoByBookName } = useApp();
@@ -23,7 +23,7 @@ export function ShelfLookup() {
     setError(null);
     const shelf = await shelfNoByBookName(name);
     setResult(
-      shelf > 0 ? `“${name.trim()}” is on shelf number ${shelf}.` : 'Book not found in the library.',
+      shelf > 0 ? `"${name.trim()}" is on shelf number ${shelf}.` : 'Book not found in the library.',
     );
   };
 
